@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  FilePlus2,
   ListOrdered,
   Loader2,
   Plus,
@@ -158,9 +159,33 @@ export function DiaryPageView({
               <span className="date-pretty">{formatLongDate(page.entryDate)}</span>
             </div>
 
-            <div className="page-number-badge">
-              Page {String(page.pageNumber).padStart(2, '0')} of{' '}
-              {String(totalPages).padStart(2, '0')}
+            <div className="page-meta-right">
+              <div className="page-mini-actions">
+                <button
+                  type="button"
+                  className="btn-mini-symbol"
+                  title="Create a new page"
+                  onClick={onCreatePage}
+                >
+                  <FilePlus2 size={13} />
+                  <span>New Page</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-mini-symbol"
+                  disabled={!hasNext}
+                  title={hasNext ? 'Go to next page' : 'No next page yet'}
+                  onClick={onNextPage}
+                >
+                  <span>Next Page</span>
+                  <ChevronRight size={13} />
+                </button>
+              </div>
+
+              <div className="page-number-badge">
+                Page {String(page.pageNumber).padStart(2, '0')} of{' '}
+                {String(totalPages).padStart(2, '0')}
+              </div>
             </div>
           </div>
 
@@ -216,7 +241,7 @@ export function DiaryPageView({
               disabled={!hasNext}
               onClick={onNextPage}
             >
-              Next <ChevronRight size={16} />
+              Next Page <ChevronRight size={16} />
             </button>
             <button
               type="button"
@@ -255,20 +280,20 @@ export function DiaryPageView({
 
         <button
           type="button"
-          className="btn btn-secondary"
+          className="btn btn-secondary btn-mobile-compact"
           disabled={!hasNext}
           onClick={onNextPage}
         >
-          Next <ChevronRight size={16} />
+          Next Page <ChevronRight size={14} />
         </button>
 
         <button
           type="button"
-          className="btn btn-primary btn-icon"
+          className="btn btn-primary btn-mobile-compact"
           aria-label="Add new page"
           onClick={onCreatePage}
         >
-          <Plus size={18} />
+          <FilePlus2 size={14} /> New Page
         </button>
       </div>
     </>
