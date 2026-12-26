@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "description": "Personal & collaborative diary web app with daily headings, page numbers, index navigation, auto-save, custom fonts/inks, and 24-hour deletion recovery.",
   "scripts": {
     "dev": "concurrently \"node --watch server/index.js\" \"vite\"",

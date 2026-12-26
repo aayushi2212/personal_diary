@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import pg from 'pg';
 
 const { Pool } = pg;
@@ -75,6 +74,7 @@ export async function initDb() {
       ssl: isLocal ? false : { rejectUnauthorized: false },
     });
   } else {
+    const { DatabaseSync } = await import('node:sqlite');
     const sqlitePath =
       process.env.SQLITE_PATH ||
       path.resolve(process.cwd(), 'data', 'diary.db');
