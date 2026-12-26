@@ -2,7 +2,7 @@
 
 > *Just a diary which listens.*
 
-**Live URL:** `https://your-app-name.onrender.com` *(replace with your deployed URL)*
+**Live URL:** `https://hearthbound-diary.onrender.com/`
 
 ---
 
