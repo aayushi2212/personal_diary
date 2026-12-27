@@ -907,6 +907,13 @@ button {
   cursor: not-allowed;
 }
 
+.btn-mini-arrow {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
 .btn-mobile-compact {
   min-height: 36px;
   padding: 0 10px;
@@ -1001,6 +1008,8 @@ button {
   flex-direction: column;
   gap: 18px;
   flex: 1;
+  min-height: 0;
+  max-height: calc(100vh - 120px);
 }
 
 .index-header {
@@ -1035,6 +1044,31 @@ button {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.index-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.index-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.index-list::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.index-list::-webkit-scrollbar-thumb:hover {
+  background-color: var(--accent);
 }
 
 .index-row {

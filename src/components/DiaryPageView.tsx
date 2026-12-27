@@ -190,13 +190,23 @@ export function DiaryPageView({
                 </button>
                 <button
                   type="button"
-                  className="btn-mini-symbol"
+                  className="btn-mini-symbol btn-mini-arrow"
+                  disabled={!hasPrev}
+                  aria-label="Previous page"
+                  title={hasPrev ? 'Previous page' : 'Already on the first page'}
+                  onClick={onPrevPage}
+                >
+                  <ChevronLeft size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="btn-mini-symbol btn-mini-arrow"
                   disabled={!hasNext}
-                  title={hasNext ? 'Go to next page' : 'No next page yet'}
+                  aria-label="Next page"
+                  title={hasNext ? 'Next page' : 'No next page yet'}
                   onClick={onNextPage}
                 >
-                  <span>Next Page</span>
-                  <ChevronRight size={13} />
+                  <ChevronRight size={15} />
                 </button>
               </div>
 
@@ -247,19 +257,23 @@ export function DiaryPageView({
             </button>
             <button
               type="button"
-              className="btn btn-secondary"
+              className="btn btn-secondary btn-icon"
               disabled={!hasPrev}
+              aria-label="Previous page"
+              title="Previous page"
               onClick={onPrevPage}
             >
-              <ChevronLeft size={16} /> Prev
+              <ChevronLeft size={18} />
             </button>
             <button
               type="button"
-              className="btn btn-secondary"
+              className="btn btn-secondary btn-icon"
               disabled={!hasNext}
+              aria-label="Next page"
+              title="Next page"
               onClick={onNextPage}
             >
-              Next Page <ChevronRight size={16} />
+              <ChevronRight size={18} />
             </button>
             <button
               type="button"
@@ -285,11 +299,13 @@ export function DiaryPageView({
 
         <button
           type="button"
-          className="btn btn-secondary"
+          className="btn btn-secondary btn-icon"
           disabled={!hasPrev}
+          aria-label="Previous page"
+          title="Previous page"
           onClick={onPrevPage}
         >
-          <ChevronLeft size={16} /> Prev
+          <ChevronLeft size={18} />
         </button>
 
         <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
@@ -298,11 +314,13 @@ export function DiaryPageView({
 
         <button
           type="button"
-          className="btn btn-secondary btn-mobile-compact"
+          className="btn btn-secondary btn-icon"
           disabled={!hasNext}
+          aria-label="Next page"
+          title="Next page"
           onClick={onNextPage}
         >
-          Next Page <ChevronRight size={14} />
+          <ChevronRight size={18} />
         </button>
 
         <button
