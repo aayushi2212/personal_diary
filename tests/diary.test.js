@@ -198,3 +198,106 @@ test('personal & group diary lifecycle, auto-save, index order, deletion logs, a
   });
   assert.equal(expiredRestore.status, 410);
 });
+
+test('E2EE key storage and Gmail OTP forgot-password strict email binding', async () => {
+  // 1. Register user with client-side E2EE key bundle
+  const reg = await apiFetch('/api/auth/register', {
+    method: 'POST',
+    body: {
+      name: 'Clara',
+      email: 'clara@example.com',
+      password: 'oldpassword123',
+      kdfSalt: 'c2FsdDEyMzQ1Njc4',
+      encryptedMasterKeyPw: 'ENC1:{"iv":"iv1","ct":"wrappedPwKey"}',
+      encryptedMasterKeyRecovery: 'ENC1:{"iv":"iv2","ct":"wrappedRecoveryKey"}',
+    },
+  });
+  assert.equal(reg.status, 201);
+  assert.equal(reg.data.user.kdfSalt, 'c2FsdDEyMzQ1Njc4');
+  assert.equal(
+    reg.data.user.encryptedMasterKeyRecovery,
+    'ENC1:{"iv":"iv2","ct":"wrappedRecoveryKey"}'
+  );
+
+  // 2. Request OTP for Clara (console mode in tests)
+  const reqOtp = await apiFetch('/api/auth/forgot-password/request', {
+    method: 'POST',
+    body: { email: 'clara@example.com' },
+  });
+  assert.equal(reqOtp.status, 200);
+
+  const otpRow = await get(
+    `SELECT * FROM password_reset_otps WHERE email = ? ORDER BY created_at DESC LIMIT 1`,
+    ['clara@example.com']
+  );
+  assert.ok(otpRow);
+  assert.equal(otpRow.sent_to_email, 'clara@example.com');
+
+  // 3. Replace otp_hash with a known OTP hash to test strict email matching
+  const bcrypt = (await import('bcryptjs')).default;
+  const knownOtp = '482913';
+  await run(`UPDATE password_reset_otps SET otp_hash = ? WHERE id = ?`, [
+    await bcrypt.hash(`clara@example.com:${knownOtp}`, 4),
+    otpRow.id,
+  ]);
+
+  // Wrong email must fail even with the exact same OTP
+  const wrongEmail = await apiFetch('/api/auth/forgot-password/verify', {
+    method: 'POST',
+    body: { email: 'alice@example.com', otp: knownOtp },
+  });
+  assert.equal(wrongEmail.status, 400);
+
+  // Wrong OTP for Clara must fail
+  const wrongOtp = await apiFetch('/api/auth/forgot-password/verify', {
+    method: 'POST',
+    body: { email: 'clara@example.com', otp: '000000' },
+  });
+  assert.equal(wrongOtp.status, 400);
+
+  // Correct email + OTP succeeds and returns encrypted recovery bundle
+  const verified = await apiFetch('/api/auth/forgot-password/verify', {
+    method: 'POST',
+    body: { email: 'clara@example.com', otp: knownOtp },
+  });
+  assert.equal(verified.status, 200);
+  assert.ok(verified.data.resetToken);
+  assert.equal(
+    verified.data.encryptedMasterKeyRecovery,
+    'ENC1:{"iv":"iv2","ct":"wrappedRecoveryKey"}'
+  );
+
+  // Reset password with re-wrapped master key (token bound to clara@example.com)
+  const badEmailReset = await apiFetch('/api/auth/forgot-password/reset', {
+    method: 'POST',
+    body: {
+      resetToken: verified.data.resetToken,
+      email: 'alice@example.com',
+      newPassword: 'newpassword123',
+    },
+  });
+  assert.equal(badEmailReset.status, 403);
+
+  const resetOk = await apiFetch('/api/auth/forgot-password/reset', {
+    method: 'POST',
+    body: {
+      resetToken: verified.data.resetToken,
+      email: 'clara@example.com',
+      newPassword: 'newpassword123',
+      kdfSalt: 'c2FsdDEyMzQ1Njc4',
+      encryptedMasterKeyPw: 'ENC1:{"iv":"iv3","ct":"rewrappedWithNewPw"}',
+    },
+  });
+  assert.equal(resetOk.status, 200);
+  assert.equal(
+    resetOk.data.user.encryptedMasterKeyPw,
+    'ENC1:{"iv":"iv3","ct":"rewrappedWithNewPw"}'
+  );
+
+  // OTP is single-use: reusing it fails
+  const reuse = await apiFetch('/api/auth/forgot-password/verify', {
+    method: 'POST',
+    body: { email: 'clara@example.com', otp: knownOtp },
+  });
+  assert.equal(reuse.status, 400);
+});

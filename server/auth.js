@@ -32,6 +32,22 @@ export function signToken(userId) {
   return jwt.sign({ sub: userId }, JWT_SECRET, { expiresIn: '30d' });
 }
 
+export function signResetToken(userId, email, otpId) {
+  return jwt.sign(
+    { sub: userId, email, otpId, purpose: 'password_reset' },
+    JWT_SECRET,
+    { expiresIn: '15m' }
+  );
+}
+
+export function verifyResetToken(token) {
+  const payload = jwt.verify(token, JWT_SECRET);
+  if (payload.purpose !== 'password_reset') {
+    throw new Error('Invalid reset token purpose.');
+  }
+  return payload;
+}
+
 export function setAuthCookie(res, req, token) {
   const isHttps =
     req.secure ||
@@ -70,6 +86,9 @@ export function sanitizeUser(row) {
     preferredTheme: row.preferred_theme || 'light',
     preferredFont: row.preferred_font || 'lora',
     preferredColor: row.preferred_color || 'espresso',
+    kdfSalt: row.kdf_salt || null,
+    encryptedMasterKeyPw: row.encrypted_master_key_pw || null,
+    encryptedMasterKeyRecovery: row.encrypted_master_key_recovery || null,
     createdAt: row.created_at,
   };
 }
@@ -87,7 +106,8 @@ export async function requireAuth(req, res, next) {
 
     const payload = jwt.verify(token, JWT_SECRET);
     const user = await get(
-      `SELECT id, name, email, preferred_theme, preferred_font, preferred_color, created_at
+      `SELECT id, name, email, preferred_theme, preferred_font, preferred_color,
+              kdf_salt, encrypted_master_key_pw, encrypted_master_key_recovery, created_at
        FROM users WHERE id = ?`,
       [payload.sub]
     );

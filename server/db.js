@@ -93,6 +93,9 @@ export async function initDb() {
       preferred_theme TEXT NOT NULL DEFAULT 'light',
       preferred_font TEXT NOT NULL DEFAULT 'lora',
       preferred_color TEXT NOT NULL DEFAULT 'espresso',
+      kdf_salt TEXT,
+      encrypted_master_key_pw TEXT,
+      encrypted_master_key_recovery TEXT,
       created_at TEXT NOT NULL
     )`,
     `CREATE TABLE IF NOT EXISTS diaries (
@@ -101,6 +104,7 @@ export async function initDb() {
       description TEXT NOT NULL DEFAULT '',
       diary_type TEXT NOT NULL DEFAULT 'personal',
       invite_key TEXT UNIQUE,
+      encrypted_diary_key_invite TEXT,
       cover_style TEXT NOT NULL DEFAULT 'walnut',
       created_by TEXT NOT NULL,
       created_at TEXT NOT NULL,
@@ -112,8 +116,20 @@ export async function initDb() {
       diary_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'owner',
+      encrypted_diary_key TEXT,
       joined_at TEXT NOT NULL,
       PRIMARY KEY (diary_id, user_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS password_reset_otps (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      otp_hash TEXT NOT NULL,
+      sent_to_email TEXT NOT NULL,
+      gmail_message_id TEXT,
+      expires_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      used_at TEXT,
+      created_at TEXT NOT NULL
     )`,
     `CREATE TABLE IF NOT EXISTS pages (
       id TEXT PRIMARY KEY,
@@ -151,10 +167,28 @@ export async function initDb() {
     `CREATE INDEX IF NOT EXISTS idx_diary_owners_user ON diary_owners(user_id)`,
     `CREATE INDEX IF NOT EXISTS idx_pages_diary_active ON pages(diary_id, deleted_at, page_number)`,
     `CREATE INDEX IF NOT EXISTS idx_deletion_logs_user_time ON deletion_logs(deleted_by, deleted_at)`,
+    `CREATE INDEX IF NOT EXISTS idx_password_reset_otps_email ON password_reset_otps(email, created_at)`,
   ];
 
   for (const stmt of schemaStatements) {
     await run(stmt);
+  }
+
+  // Safe additive migrations for existing SQLite / PostgreSQL databases
+  const migrations = [
+    `ALTER TABLE users ADD COLUMN kdf_salt TEXT`,
+    `ALTER TABLE users ADD COLUMN encrypted_master_key_pw TEXT`,
+    `ALTER TABLE users ADD COLUMN encrypted_master_key_recovery TEXT`,
+    `ALTER TABLE diaries ADD COLUMN encrypted_diary_key_invite TEXT`,
+    `ALTER TABLE diary_owners ADD COLUMN encrypted_diary_key TEXT`,
+  ];
+
+  for (const stmt of migrations) {
+    try {
+      await run(stmt);
+    } catch {
+      // Column already exists
+    }
   }
 }
 

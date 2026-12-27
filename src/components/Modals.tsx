@@ -3,6 +3,11 @@ import { Check, Copy, RefreshCw, Trash2, Users, X } from 'lucide-react';
 import { COVER_OPTIONS } from '../constants';
 import type { CoverStyle, Diary } from '../types';
 
+interface CreatedDiaryResult {
+  diary: Diary;
+  shareKey?: string | null;
+}
+
 interface NewDiaryModalProps {
   onClose: () => void;
   onCreate: (payload: {
@@ -10,7 +15,7 @@ interface NewDiaryModalProps {
     description: string;
     diaryType: 'personal' | 'group';
     coverStyle: CoverStyle;
-  }) => Promise<Diary>;
+  }) => Promise<CreatedDiaryResult>;
 }
 
 export function NewDiaryModal({ onClose, onCreate }: NewDiaryModalProps) {
@@ -20,7 +25,8 @@ export function NewDiaryModal({ onClose, onCreate }: NewDiaryModalProps) {
   const [coverStyle, setCoverStyle] = useState<CoverStyle>('walnut');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [createdGroupDiary, setCreatedGroupDiary] = useState<Diary | null>(null);
+  const [createdGroupDiary, setCreatedGroupDiary] =
+    useState<CreatedDiaryResult | null>(null);
   const [copied, setCopied] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -28,14 +34,14 @@ export function NewDiaryModal({ onClose, onCreate }: NewDiaryModalProps) {
     setError('');
     setSubmitting(true);
     try {
-      const diary = await onCreate({
+      const result = await onCreate({
         title,
         description,
         diaryType,
         coverStyle,
       });
-      if (diary.diaryType === 'group' && diary.inviteKey) {
-        setCreatedGroupDiary(diary);
+      if (result.diary.diaryType === 'group' && result.diary.inviteKey) {
+        setCreatedGroupDiary(result);
       } else {
         onClose();
       }
@@ -72,20 +78,31 @@ export function NewDiaryModal({ onClose, onCreate }: NewDiaryModalProps) {
         {createdGroupDiary ? (
           <>
             <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.94rem' }}>
-              Share this invite key so others can join{' '}
-              <strong>{createdGroupDiary.title}</strong> as co-owners:
+              Share this encrypted invite key so others can join{' '}
+              <strong>{createdGroupDiary.diary.title}</strong> as co-owners:
             </p>
-            <div className="key-box">
-              <span>{createdGroupDiary.inviteKey}</span>
+            <div className="key-box" style={{ flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.84rem', wordBreak: 'break-all' }}>
+                {createdGroupDiary.shareKey || createdGroupDiary.diary.inviteKey}
+              </span>
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => copyKey(createdGroupDiary.inviteKey!)}
+                onClick={() =>
+                  copyKey(
+                    createdGroupDiary.shareKey ||
+                      createdGroupDiary.diary.inviteKey!
+                  )
+                }
               >
                 {copied ? <Check size={15} /> : <Copy size={15} />}
                 {copied ? 'Copied' : 'Copy'}
               </button>
             </div>
+            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+              The part after <code>#</code> stays on devices and lets collaborators
+              decrypt shared pages without exposing the key to the server.
+            </p>
             <button type="button" className="btn btn-primary" onClick={onClose}>
               Start Writing
             </button>
@@ -223,12 +240,12 @@ export function JoinDiaryModal({ onClose, onJoin }: JoinDiaryModalProps) {
             <input
               className="input"
               required
-              placeholder="HB-XXXX-XXXX"
+              placeholder="HB-XXXX-XXXX#secret..."
               value={key}
-              onChange={(e) => setKey(e.target.value.toUpperCase())}
+              onChange={(e) => setKey(e.target.value)}
               style={{
                 fontFamily: "'JetBrains Mono', monospace",
-                letterSpacing: '0.06em',
+                letterSpacing: '0.04em',
               }}
             />
           </label>

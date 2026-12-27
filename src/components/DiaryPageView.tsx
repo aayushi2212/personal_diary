@@ -7,6 +7,7 @@ import {
   ListOrdered,
   Loader2,
   Plus,
+  Save,
   Trash2,
   AlertCircle,
 } from 'lucide-react';
@@ -18,7 +19,7 @@ import {
 } from '../constants';
 import type { DiaryPage, FontId, InkId, ThemeMode } from '../types';
 
-export type SaveState = 'saved' | 'saving' | 'error';
+export type SaveState = 'saved' | 'saving' | 'pending' | 'error';
 
 interface DiaryPageViewProps {
   page: DiaryPage;
@@ -33,6 +34,7 @@ interface DiaryPageViewProps {
       Pick<DiaryPage, 'entryDate' | 'heading' | 'content' | 'fontFamily' | 'inkColor'>
     >
   ) => void;
+  onSaveNow: () => void;
   onPrevPage: () => void;
   onNextPage: () => void;
   onOpenIndex: () => void;
@@ -62,6 +64,7 @@ export function DiaryPageView({
   hasPrev,
   hasNext,
   onChangeField,
+  onSaveNow,
   onPrevPage,
   onNextPage,
   onOpenIndex,
@@ -118,13 +121,16 @@ export function DiaryPageView({
             <span className={`save-status ${saveState}`}>
               {saveState === 'saving' && (
                 <>
-                  <Loader2 size={14} className="spin" /> Auto-saving...
+                  <Loader2 size={14} className="spin" /> Saving...
                 </>
+              )}
+              {saveState === 'pending' && (
+                <>Auto-saves every 2 min</>
               )}
               {saveState === 'saved' && (
                 <>
                   <CheckCircle2 size={14} />{' '}
-                  {lastSavedAt ? `Saved ${lastSavedAt}` : 'Auto-saved'}
+                  {lastSavedAt ? `Saved ${lastSavedAt}` : 'Encrypted & saved'}
                 </>
               )}
               {saveState === 'error' && (
@@ -133,6 +139,18 @@ export function DiaryPageView({
                 </>
               )}
             </span>
+
+            {saveState === 'pending' && (
+              <button
+                type="button"
+                className="btn-mini-symbol"
+                title="Save immediately"
+                onClick={onSaveNow}
+              >
+                <Save size={13} />
+                <span>Save</span>
+              </button>
+            )}
 
             <button
               type="button"

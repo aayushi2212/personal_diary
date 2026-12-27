@@ -18,7 +18,7 @@ router.use(requireAuth);
 router.get('/', async (req, res) => {
   try {
     const rows = await all(
-      `SELECT d.*
+      `SELECT d.*, o.encrypted_diary_key AS owner_encrypted_diary_key
        FROM diaries d
        INNER JOIN diary_owners o ON o.diary_id = d.id
        WHERE o.user_id = ? AND d.deleted_at IS NULL
@@ -66,17 +66,33 @@ router.post('/', async (req, res) => {
     const now = new Date().toISOString();
     const inviteKey = diaryType === 'group' ? generateInviteKey() : null;
     const entryDate = todayIsoDate();
+    const encryptedDiaryKey = req.body?.encryptedDiaryKey
+      ? String(req.body.encryptedDiaryKey)
+      : null;
+    const encryptedDiaryKeyInvite =
+      diaryType === 'group' && req.body?.encryptedDiaryKeyInvite
+        ? String(req.body.encryptedDiaryKeyInvite)
+        : null;
+    const initialHeading = req.body?.initialHeading
+      ? String(req.body.initialHeading).slice(0, 2000)
+      : 'First Page';
+    const initialContent = req.body?.initialContent
+      ? String(req.body.initialContent)
+      : '';
 
     const createdDiary = await transaction(async (tx) => {
       await tx.run(
-        `INSERT INTO diaries (id, title, description, diary_type, invite_key, cover_style, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO diaries (
+          id, title, description, diary_type, invite_key, encrypted_diary_key_invite,
+          cover_style, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           diaryId,
           title,
           description.slice(0, 240),
           diaryType,
           inviteKey,
+          encryptedDiaryKeyInvite,
           coverStyle,
           req.user.id,
           now,
@@ -85,19 +101,20 @@ router.post('/', async (req, res) => {
       );
 
       await tx.run(
-        `INSERT INTO diary_owners (diary_id, user_id, role, joined_at)
-         VALUES (?, ?, 'owner', ?)`,
-        [diaryId, req.user.id, now]
+        `INSERT INTO diary_owners (diary_id, user_id, role, encrypted_diary_key, joined_at)
+         VALUES (?, ?, 'owner', ?, ?)`,
+        [diaryId, req.user.id, encryptedDiaryKey, now]
       );
 
       await tx.run(
         `INSERT INTO pages (id, diary_id, page_number, entry_date, heading, content, font_family, ink_color, created_by, updated_by, created_at, updated_at)
-         VALUES (?, ?, 1, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           pageId,
           diaryId,
           entryDate,
-          'First Page',
+          initialHeading,
+          initialContent,
           req.user.preferredFont || 'lora',
           req.user.preferredColor || 'espresso',
           req.user.id,
@@ -107,7 +124,13 @@ router.post('/', async (req, res) => {
         ]
       );
 
-      const row = await tx.get('SELECT * FROM diaries WHERE id = ?', [diaryId]);
+      const row = await tx.get(
+        `SELECT d.*, o.encrypted_diary_key AS owner_encrypted_diary_key
+         FROM diaries d
+         INNER JOIN diary_owners o ON o.diary_id = d.id AND o.user_id = ?
+         WHERE d.id = ?`,
+        [req.user.id, diaryId]
+      );
       const owners = await getDiaryOwners(diaryId, tx);
       return formatDiary(row, owners, 1);
     });
@@ -123,6 +146,7 @@ router.post('/join', async (req, res) => {
   try {
     const key = String(req.body?.key || '')
       .trim()
+      .split('#')[0]
       .toUpperCase();
 
     if (!key) {
@@ -150,12 +174,19 @@ router.post('/join', async (req, res) => {
       alreadyOwner = false;
       const now = new Date().toISOString();
       await run(
-        `INSERT INTO diary_owners (diary_id, user_id, role, joined_at)
-         VALUES (?, ?, 'owner', ?)`,
+        `INSERT INTO diary_owners (diary_id, user_id, role, encrypted_diary_key, joined_at)
+         VALUES (?, ?, 'owner', NULL, ?)`,
         [diary.id, req.user.id, now]
       );
     }
 
+    const row = await get(
+      `SELECT d.*, o.encrypted_diary_key AS owner_encrypted_diary_key
+       FROM diaries d
+       INNER JOIN diary_owners o ON o.diary_id = d.id AND o.user_id = ?
+       WHERE d.id = ?`,
+      [req.user.id, diary.id]
+    );
     const owners = await getDiaryOwners(diary.id);
     const countRow = await get(
       `SELECT COUNT(*) AS cnt FROM pages WHERE diary_id = ? AND deleted_at IS NULL`,
@@ -163,12 +194,44 @@ router.post('/join', async (req, res) => {
     );
 
     return res.json({
-      diary: formatDiary(diary, owners, countRow?.cnt ?? 0),
+      diary: formatDiary(row, owners, countRow?.cnt ?? 0),
       alreadyOwner,
     });
   } catch (err) {
     console.error('Join diary error:', err);
     return res.status(500).json({ error: 'Could not join diary.' });
+  }
+});
+
+// Store this owner's wrapped copy of the diary encryption key (ciphertext only)
+router.put('/:diaryId/owner-key', async (req, res) => {
+  try {
+    const diary = await getOwnedDiary(req.params.diaryId, req.user.id);
+    if (!diary) {
+      return res.status(404).json({ error: 'Diary not found.' });
+    }
+
+    const encryptedDiaryKey = String(req.body?.encryptedDiaryKey || '');
+    if (!encryptedDiaryKey) {
+      return res.status(400).json({ error: 'encryptedDiaryKey is required.' });
+    }
+
+    await run(
+      `UPDATE diary_owners SET encrypted_diary_key = ? WHERE diary_id = ? AND user_id = ?`,
+      [encryptedDiaryKey, diary.id, req.user.id]
+    );
+
+    if (req.body?.encryptedDiaryKeyInvite && diary.diary_type === 'group') {
+      await run(
+        `UPDATE diaries SET encrypted_diary_key_invite = ? WHERE id = ?`,
+        [String(req.body.encryptedDiaryKeyInvite), diary.id]
+      );
+    }
+
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Save owner key error:', err);
+    return res.status(500).json({ error: 'Could not save diary key.' });
   }
 });
 

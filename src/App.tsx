@@ -4,6 +4,7 @@ import {
   FileText,
   KeyRound,
   ListOrdered,
+  Lock,
   Menu,
   Moon,
   Plus,
@@ -22,6 +23,19 @@ import {
   NewDiaryModal,
 } from './components/Modals';
 import { TrashView } from './components/TrashView';
+import {
+  decryptString,
+  encryptString,
+  generateInviteSecret,
+  generateRawKey,
+  importRawKey,
+  isEncryptedEnvelope,
+  unlockMasterKeyWithPassword,
+  unwrapDiaryKeyForOwner,
+  unwrapDiaryKeyWithInviteSecret,
+  wrapDiaryKeyForOwner,
+  wrapDiaryKeyWithInviteSecret,
+} from './crypto';
 import type {
   CoverStyle,
   Diary,
@@ -30,6 +44,9 @@ import type {
   ThemeMode,
   User,
 } from './types';
+
+// Auto-save every 2 minutes without refreshing or replacing active page content
+const AUTO_SAVE_INTERVAL_MS = 2 * 60 * 1000;
 
 function formatSaveClock() {
   return new Date().toLocaleTimeString([], {
@@ -41,6 +58,11 @@ function formatSaveClock() {
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
+  const [lockedSessionUser, setLockedSessionUser] = useState<User | null>(null);
+  const [unlockPassword, setUnlockPassword] = useState('');
+  const [unlockError, setUnlockError] = useState('');
+  const [unlocking, setUnlocking] = useState(false);
+
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem('hearthbound_theme');
     return saved === 'dark' ? 'dark' : 'light';
@@ -65,7 +87,11 @@ export default function App() {
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Refs for reliable debounced auto-save & flush without stale closures
+  // In-memory zero-knowledge encryption keys (never persisted on server)
+  const masterKeyRef = useRef<CryptoKey | null>(null);
+  const diaryKeysRef = useRef<Map<string, CryptoKey>>(new Map());
+
+  // Refs for silent 2-minute auto-save without overwriting editor state
   const pendingSaveRef = useRef<{
     diaryId: string;
     pageId: string;
@@ -88,6 +114,36 @@ export default function App() {
     localStorage.setItem('hearthbound_theme', theme);
   }, [theme]);
 
+  const getOrCreateDiaryKey = useCallback(async (diary: Diary): Promise<CryptoKey | null> => {
+    const cached = diaryKeysRef.current.get(diary.id);
+    if (cached) return cached;
+
+    const masterKey = masterKeyRef.current;
+    if (!masterKey) return null;
+
+    if (diary.encryptedDiaryKey) {
+      const key = await unwrapDiaryKeyForOwner(diary.encryptedDiaryKey, masterKey);
+      diaryKeysRef.current.set(diary.id, key);
+      return key;
+    }
+
+    // Legacy diary without a key yet: generate & store owner-wrapped key
+    const rawKey = generateRawKey();
+    const wrappedOwner = await wrapDiaryKeyForOwner(rawKey, masterKey);
+    await api.saveDiaryOwnerKey(diary.id, { encryptedDiaryKey: wrappedOwner });
+    const cryptoKey = await importRawKey(rawKey);
+    diaryKeysRef.current.set(diary.id, cryptoKey);
+    return cryptoKey;
+  }, []);
+
+  const decryptPage = useCallback(async (page: DiaryPage, diaryKey: CryptoKey | null): Promise<DiaryPage> => {
+    const [heading, content] = await Promise.all([
+      decryptString(page.heading, diaryKey),
+      decryptString(page.content, diaryKey),
+    ]);
+    return { ...page, heading, content };
+  }, []);
+
   const flushPendingSave = useCallback(async (keepalive = false) => {
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
@@ -99,18 +155,37 @@ export default function App() {
     pendingSaveRef.current = null;
     setSaveState('saving');
     try {
-      const res = await api.savePage(
+      const diaryKey = diaryKeysRef.current.get(pending.diaryId) ?? null;
+      const encryptedPatch: Partial<
+        Pick<DiaryPage, 'entryDate' | 'heading' | 'content' | 'fontFamily' | 'inkColor'>
+      > = { ...pending.patch };
+
+      if (diaryKey) {
+        if (encryptedPatch.heading !== undefined) {
+          encryptedPatch.heading = await encryptString(
+            encryptedPatch.heading,
+            diaryKey
+          );
+        }
+        if (encryptedPatch.content !== undefined) {
+          encryptedPatch.content = await encryptString(
+            encryptedPatch.content,
+            diaryKey
+          );
+        }
+      }
+
+      await api.savePage(
         pending.diaryId,
         pending.pageId,
-        pending.patch,
+        encryptedPatch,
         keepalive
       );
+
+      // Do NOT replace `pages` or active page text here so auto-save never refreshes user input
       isDirtyRef.current = false;
       setSaveState('saved');
       setLastSavedAt(formatSaveClock());
-      setPages((prev) =>
-        prev.map((p) => (p.id === res.page.id ? res.page : p))
-      );
     } catch {
       pendingSaveRef.current = pending;
       setSaveState('error');
@@ -127,15 +202,35 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [flushPendingSave]);
 
+  const decryptTrashItems = useCallback(
+    async (items: RecoverableItem[]): Promise<RecoverableItem[]> => {
+      return Promise.all(
+        items.map(async (item) => {
+          if (item.itemType !== 'page') return item;
+          const diaryKey = diaryKeysRef.current.get(item.diaryId) ?? null;
+          const heading = isEncryptedEnvelope(item.heading)
+            ? await decryptString(item.heading, diaryKey)
+            : item.heading;
+          const preview = isEncryptedEnvelope(item.preview)
+            ? 'Encrypted page content (restore to view)'
+            : item.preview;
+          return { ...item, heading, preview };
+        })
+      );
+    },
+    []
+  );
+
   const refreshTrash = useCallback(async () => {
     setTrashLoading(true);
     try {
       const res = await api.listRecoverable();
-      setTrashItems(res.items);
+      const decrypted = await decryptTrashItems(res.items);
+      setTrashItems(decrypted);
     } finally {
       setTrashLoading(false);
     }
-  }, []);
+  }, [decryptTrashItems]);
 
   const loadDiaryPages = useCallback(
     async (diaryId: string, preferredPageId?: string | null) => {
@@ -143,32 +238,45 @@ export default function App() {
       setDiaries((prev) =>
         prev.map((d) => (d.id === res.diary.id ? res.diary : d))
       );
-      setPages(res.pages);
-      if (res.pages.length === 0) {
+      const diaryKey = await getOrCreateDiaryKey(res.diary);
+      const decryptedPages = await Promise.all(
+        res.pages.map((p) => decryptPage(p, diaryKey))
+      );
+      setPages(decryptedPages);
+      if (decryptedPages.length === 0) {
         setActivePageId(null);
         setDiaryView('index');
       } else if (
         preferredPageId &&
-        res.pages.some((p) => p.id === preferredPageId)
+        decryptedPages.some((p) => p.id === preferredPageId)
       ) {
         setActivePageId(preferredPageId);
       } else {
-        setActivePageId(res.pages[res.pages.length - 1].id);
+        setActivePageId(decryptedPages[decryptedPages.length - 1].id);
       }
     },
-    []
+    [decryptPage, getOrCreateDiaryKey]
   );
 
   const loadUserWorkspace = useCallback(
-    async (authenticatedUser: User) => {
+    async (authenticatedUser: User, masterKey: CryptoKey | null) => {
+      masterKeyRef.current = masterKey;
+      diaryKeysRef.current.clear();
+      setLockedSessionUser(null);
       setUser(authenticatedUser);
       setTheme(authenticatedUser.preferredTheme);
-      const [diaryRes, trashRes] = await Promise.all([
-        api.listDiaries(),
-        api.listRecoverable(),
-      ]);
+
+      const diaryRes = await api.listDiaries();
       setDiaries(diaryRes.diaries);
-      setTrashItems(trashRes.items);
+
+      // Warm diary key cache for decrypting trash headings cleanly
+      await Promise.all(
+        diaryRes.diaries.map((d) => getOrCreateDiaryKey(d).catch(() => null))
+      );
+
+      const trashRes = await api.listRecoverable();
+      setTrashItems(await decryptTrashItems(trashRes.items));
+
       if (diaryRes.diaries.length > 0) {
         const firstId = diaryRes.diaries[0].id;
         setActiveDiaryId(firstId);
@@ -179,18 +287,48 @@ export default function App() {
         setActivePageId(null);
       }
     },
-    [loadDiaryPages]
+    [decryptTrashItems, getOrCreateDiaryKey, loadDiaryPages]
   );
 
   useEffect(() => {
     api
       .me()
-      .then((res) => loadUserWorkspace(res.user))
+      .then((res) => {
+        if (res.user.kdfSalt && res.user.encryptedMasterKeyPw) {
+          // Session cookie is valid, but zero-knowledge Master Key is not in memory after reload
+          setTheme(res.user.preferredTheme);
+          setLockedSessionUser(res.user);
+        } else {
+          return loadUserWorkspace(res.user, null);
+        }
+      })
       .catch(() => {
         setUser(null);
       })
       .finally(() => setBooting(false));
   }, [loadUserWorkspace]);
+
+  const handleUnlockSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lockedSessionUser?.kdfSalt || !lockedSessionUser.encryptedMasterKeyPw) {
+      return;
+    }
+    setUnlockError('');
+    setUnlocking(true);
+    try {
+      const unlocked = await unlockMasterKeyWithPassword(
+        unlockPassword,
+        lockedSessionUser.kdfSalt,
+        lockedSessionUser.encryptedMasterKeyPw
+      );
+      setUnlockPassword('');
+      await loadUserWorkspace(lockedSessionUser, unlocked.masterCryptoKey);
+    } catch {
+      setUnlockError('Incorrect password — could not unlock your encrypted diary.');
+    } finally {
+      setUnlocking(false);
+    }
+  };
 
   const activeDiary = useMemo(
     () => diaries.find((d) => d.id === activeDiaryId) ?? null,
@@ -204,7 +342,7 @@ export default function App() {
 
   const activePage = activePageIndex >= 0 ? pages[activePageIndex] : null;
 
-  // Gentle live sync for collaborative group diaries
+  // Group diary sync only refreshes when there are NO unsaved edits
   useEffect(() => {
     if (!user || !activeDiary || activeDiary.diaryType !== 'group' || showingTrash) {
       return;
@@ -216,16 +354,20 @@ export default function App() {
         setDiaries((prev) =>
           prev.map((d) => (d.id === res.diary.id ? res.diary : d))
         );
+        const diaryKey = await getOrCreateDiaryKey(res.diary);
+        const decrypted = await Promise.all(
+          res.pages.map((p) => decryptPage(p, diaryKey))
+        );
         setPages((prev) => {
-          if (JSON.stringify(prev) === JSON.stringify(res.pages)) return prev;
-          return res.pages;
+          if (JSON.stringify(prev) === JSON.stringify(decrypted)) return prev;
+          return decrypted;
         });
       } catch {
-        // Ignore transient background sync errors
+        // Ignore transient sync errors
       }
-    }, 5000);
+    }, 15000);
     return () => window.clearInterval(interval);
-  }, [user, activeDiary, showingTrash]);
+  }, [user, activeDiary, showingTrash, decryptPage, getOrCreateDiaryKey]);
 
   const handleToggleTheme = async () => {
     const next: ThemeMode = theme === 'light' ? 'dark' : 'light';
@@ -255,18 +397,86 @@ export default function App() {
     coverStyle: CoverStyle;
   }) => {
     await flushPendingSave();
-    const res = await api.createDiary(payload);
+    const masterKey = masterKeyRef.current;
+
+    let encryptedDiaryKey: string | undefined;
+    let encryptedDiaryKeyInvite: string | undefined;
+    let initialHeading = 'First Page';
+    let initialContent = '';
+    let inviteSecret: string | null = null;
+    let newDiaryCryptoKey: CryptoKey | null = null;
+
+    if (masterKey) {
+      const rawDiaryKey = generateRawKey();
+      encryptedDiaryKey = await wrapDiaryKeyForOwner(rawDiaryKey, masterKey);
+      newDiaryCryptoKey = await importRawKey(rawDiaryKey);
+      initialHeading = await encryptString('First Page', newDiaryCryptoKey);
+      initialContent = await encryptString('', newDiaryCryptoKey);
+
+      if (payload.diaryType === 'group') {
+        inviteSecret = generateInviteSecret();
+        encryptedDiaryKeyInvite = await wrapDiaryKeyWithInviteSecret(
+          rawDiaryKey,
+          inviteSecret
+        );
+      }
+    }
+
+    const res = await api.createDiary({
+      ...payload,
+      encryptedDiaryKey,
+      encryptedDiaryKeyInvite,
+      initialHeading,
+      initialContent,
+    });
+
+    if (newDiaryCryptoKey) {
+      diaryKeysRef.current.set(res.diary.id, newDiaryCryptoKey);
+    }
+
     setDiaries((prev) => [res.diary, ...prev]);
     setShowingTrash(false);
     setActiveDiaryId(res.diary.id);
     setDiaryView('page');
     await loadDiaryPages(res.diary.id);
-    return res.diary;
+
+    const shareKey =
+      res.diary.inviteKey && inviteSecret
+        ? `${res.diary.inviteKey}#${inviteSecret}`
+        : res.diary.inviteKey;
+
+    return { diary: res.diary, shareKey };
   };
 
-  const handleJoinDiary = async (key: string) => {
+  const handleJoinDiary = async (fullKey: string) => {
     await flushPendingSave();
-    const res = await api.joinDiary(key);
+    const [lookupPart, inviteSecret] = fullKey.trim().split('#');
+    const res = await api.joinDiary(lookupPart);
+
+    // If invite secret was provided, unwrap shared DEK locally and wrap under user's Master Key
+    if (
+      inviteSecret &&
+      res.diary.encryptedDiaryKeyInvite &&
+      masterKeyRef.current
+    ) {
+      try {
+        const rawDiaryKey = await unwrapDiaryKeyWithInviteSecret(
+          res.diary.encryptedDiaryKeyInvite,
+          inviteSecret
+        );
+        const ownerWrapped = await wrapDiaryKeyForOwner(
+          rawDiaryKey,
+          masterKeyRef.current
+        );
+        await api.saveDiaryOwnerKey(res.diary.id, {
+          encryptedDiaryKey: ownerWrapped,
+        });
+        diaryKeysRef.current.set(res.diary.id, await importRawKey(rawDiaryKey));
+      } catch {
+        notify('Joined diary, but the decryption secret after # did not match.');
+      }
+    }
+
     setDiaries((prev) => {
       const exists = prev.some((d) => d.id === res.diary.id);
       return exists
@@ -310,17 +520,24 @@ export default function App() {
   const handleCreatePage = async () => {
     if (!activeDiary) return;
     await flushPendingSave();
+    const diaryKey = await getOrCreateDiaryKey(activeDiary);
+    const defaultHeading = `Day ${pages.length + 1}`;
     const res = await api.createPage(activeDiary.id, {
+      heading: diaryKey
+        ? await encryptString(defaultHeading, diaryKey)
+        : defaultHeading,
+      content: diaryKey ? await encryptString('', diaryKey) : '',
       fontFamily: user?.preferredFont,
       inkColor: user?.preferredColor,
     });
-    setPages((prev) => [...prev, res.page]);
+    const decryptedPage = await decryptPage(res.page, diaryKey);
+    setPages((prev) => [...prev, decryptedPage]);
     setDiaries((prev) =>
       prev.map((d) =>
         d.id === activeDiary.id ? { ...d, pageCount: d.pageCount + 1 } : d
       )
     );
-    setActivePageId(res.page.id);
+    setActivePageId(decryptedPage.id);
     setDiaryView('page');
     setSaveState('saved');
   };
@@ -341,18 +558,22 @@ export default function App() {
 
     const currentIdx = activePageIndex;
     const res = await api.deletePage(activeDiary.id, activePage.id);
-    setPages(res.pages);
+    const diaryKey = diaryKeysRef.current.get(activeDiary.id) ?? null;
+    const decrypted = await Promise.all(
+      res.pages.map((p) => decryptPage(p, diaryKey))
+    );
+    setPages(decrypted);
     setDiaries((prev) =>
       prev.map((d) =>
-        d.id === activeDiary.id ? { ...d, pageCount: res.pages.length } : d
+        d.id === activeDiary.id ? { ...d, pageCount: decrypted.length } : d
       )
     );
-    if (res.pages.length === 0) {
+    if (decrypted.length === 0) {
       setActivePageId(null);
       setDiaryView('index');
     } else {
-      const nextIdx = Math.min(currentIdx, res.pages.length - 1);
-      setActivePageId(res.pages[nextIdx].id);
+      const nextIdx = Math.min(currentIdx, decrypted.length - 1);
+      setActivePageId(decrypted[nextIdx].id);
     }
     await refreshTrash();
     notify('Page deleted. Recoverable for 24 hours.');
@@ -366,14 +587,13 @@ export default function App() {
     if (!activeDiary || !activePage) return;
 
     isDirtyRef.current = true;
-    setSaveState('saving');
+    setSaveState('pending');
 
-    // Update local page immediately for zero-lag typing
+    // Update local state immediately so typing is instant and never disrupted
     setPages((prev) =>
       prev.map((p) => (p.id === activePage.id ? { ...p, ...updates } : p))
     );
 
-    // Remember user's chosen font/ink default
     if (updates.fontFamily || updates.inkColor) {
       void api
         .updatePreferences({
@@ -397,12 +617,12 @@ export default function App() {
       patch: { ...prevPending, ...updates },
     };
 
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
+    // Start the 2-minute auto-save timer if not already scheduled (does NOT reset/refresh data)
+    if (saveTimerRef.current === null) {
+      saveTimerRef.current = window.setTimeout(() => {
+        void flushPendingSave();
+      }, AUTO_SAVE_INTERVAL_MS);
     }
-    saveTimerRef.current = window.setTimeout(() => {
-      void flushPendingSave();
-    }, 600);
   };
 
   const handleNavigateToPage = async (pageId: string) => {
@@ -426,7 +646,10 @@ export default function App() {
   const handleLogout = async () => {
     await flushPendingSave();
     await api.logout();
+    masterKeyRef.current = null;
+    diaryKeysRef.current.clear();
     setUser(null);
+    setLockedSessionUser(null);
     setDiaries([]);
     setPages([]);
     setActiveDiaryId(null);
@@ -439,6 +662,48 @@ export default function App() {
       <div className="auth-shell">
         <div style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
           Opening Hearthbound Diary...
+        </div>
+      </div>
+    );
+  }
+
+  if (lockedSessionUser) {
+    return (
+      <div className="auth-shell">
+        <div className="modal-card" style={{ maxWidth: 440, margin: 'auto' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="brand-crest" style={{ width: 38, height: 38 }}>
+              <Lock size={19} />
+            </div>
+            <div>
+              <h2 className="modal-title">Unlock Encrypted Diary</h2>
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                Signed in as {lockedSessionUser.email}
+              </div>
+            </div>
+          </div>
+          <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+            Enter your password to decrypt your diary locally in your browser.
+            Your key never leaves your device.
+          </p>
+          <form onSubmit={handleUnlockSession} className="auth-form">
+            <input
+              className="input"
+              type="password"
+              required
+              autoFocus
+              placeholder="Your password"
+              value={unlockPassword}
+              onChange={(e) => setUnlockPassword(e.target.value)}
+            />
+            {unlockError && <div className="error-banner">{unlockError}</div>}
+            <button type="submit" className="btn btn-primary" disabled={unlocking}>
+              {unlocking ? 'Decrypting...' : 'Unlock Diary'}
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={handleLogout}>
+              Sign Out
+            </button>
+          </form>
         </div>
       </div>
     );
@@ -616,6 +881,7 @@ export default function App() {
               hasPrev={activePageIndex > 0}
               hasNext={activePageIndex < pages.length - 1}
               onChangeField={handlePageFieldChange}
+              onSaveNow={() => void flushPendingSave()}
               onPrevPage={() => {
                 if (activePageIndex > 0) {
                   void handleNavigateToPage(pages[activePageIndex - 1].id);

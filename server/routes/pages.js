@@ -58,7 +58,7 @@ router.post('/', async (req, res) => {
     }
 
     const entryDate = String(req.body?.entryDate || todayIsoDate()).slice(0, 20);
-    const heading = String(req.body?.heading ?? '').slice(0, 140);
+    const heading = String(req.body?.heading ?? '').slice(0, 2000);
     const content = String(req.body?.content ?? '');
     const fontFamily = VALID_FONT_IDS.has(req.body?.fontFamily)
       ? req.body.fontFamily
@@ -143,7 +143,7 @@ router.put('/:pageId', async (req, res) => {
         : existing.entry_date;
     const heading =
       req.body?.heading !== undefined
-        ? String(req.body.heading).slice(0, 140)
+        ? String(req.body.heading).slice(0, 2000)
         : existing.heading;
     const content =
       req.body?.content !== undefined ? String(req.body.content) : existing.content;

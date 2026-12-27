@@ -29,8 +29,53 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 export const api = {
   // Auth
   me: () => request<{ user: User }>('/api/auth/me'),
-  register: (payload: { name: string; email: string; password: string }) =>
+  register: (payload: {
+    name: string;
+    email: string;
+    password: string;
+    kdfSalt?: string;
+    encryptedMasterKeyPw?: string;
+    encryptedMasterKeyRecovery?: string;
+  }) =>
     request<{ user: User }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  saveEncryptionKeys: (payload: {
+    kdfSalt: string;
+    encryptedMasterKeyPw: string;
+    encryptedMasterKeyRecovery: string;
+  }) =>
+    request<{ user: User }>('/api/auth/encryption-keys', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  requestPasswordReset: (email: string) =>
+    request<{ ok: boolean; message: string; deliveryMode?: string }>(
+      '/api/auth/forgot-password/request',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      }
+    ),
+  verifyPasswordResetOtp: (email: string, otp: string) =>
+    request<{
+      ok: boolean;
+      resetToken: string;
+      kdfSalt: string | null;
+      encryptedMasterKeyRecovery: string | null;
+    }>('/api/auth/forgot-password/verify', {
+      method: 'POST',
+      body: JSON.stringify({ email, otp }),
+    }),
+  resetPasswordWithOtp: (payload: {
+    resetToken: string;
+    email: string;
+    newPassword: string;
+    kdfSalt?: string;
+    encryptedMasterKeyPw?: string;
+  }) =>
+    request<{ user: User }>('/api/auth/forgot-password/reset', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -59,9 +104,21 @@ export const api = {
     description?: string;
     diaryType: 'personal' | 'group';
     coverStyle?: CoverStyle;
+    encryptedDiaryKey?: string;
+    encryptedDiaryKeyInvite?: string;
+    initialHeading?: string;
+    initialContent?: string;
   }) =>
     request<{ diary: Diary }>('/api/diaries', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  saveDiaryOwnerKey: (
+    diaryId: string,
+    payload: { encryptedDiaryKey: string; encryptedDiaryKeyInvite?: string }
+  ) =>
+    request<{ ok: boolean }>(`/api/diaries/${diaryId}/owner-key`, {
+      method: 'PUT',
       body: JSON.stringify(payload),
     }),
   joinDiary: (key: string) =>

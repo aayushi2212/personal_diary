@@ -25,7 +25,7 @@ export function todayIsoDate() {
 
 export async function getOwnedDiary(diaryId, userId, db = { get, all }) {
   const diary = await db.get(
-    `SELECT d.*
+    `SELECT d.*, o.encrypted_diary_key AS owner_encrypted_diary_key
      FROM diaries d
      INNER JOIN diary_owners o ON o.diary_id = d.id
      WHERE d.id = ? AND o.user_id = ? AND d.deleted_at IS NULL`,
@@ -52,6 +52,9 @@ export function formatDiary(row, owners = [], pageCount = 0) {
     description: row.description || '',
     diaryType: row.diary_type,
     inviteKey: row.diary_type === 'group' ? row.invite_key : null,
+    encryptedDiaryKeyInvite:
+      row.diary_type === 'group' ? row.encrypted_diary_key_invite || null : null,
+    encryptedDiaryKey: row.owner_encrypted_diary_key || null,
     coverStyle: row.cover_style || 'walnut',
     createdBy: row.created_by,
     createdAt: row.created_at,

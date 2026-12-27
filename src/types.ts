@@ -18,6 +18,9 @@ export interface User {
   preferredTheme: ThemeMode;
   preferredFont: FontId;
   preferredColor: InkId;
+  kdfSalt?: string | null;
+  encryptedMasterKeyPw?: string | null;
+  encryptedMasterKeyRecovery?: string | null;
   createdAt: string;
 }
 
@@ -35,6 +38,8 @@ export interface Diary {
   description: string;
   diaryType: 'personal' | 'group';
   inviteKey: string | null;
+  encryptedDiaryKeyInvite?: string | null;
+  encryptedDiaryKey?: string | null;
   coverStyle: CoverStyle;
   createdBy: string;
   createdAt: string;
