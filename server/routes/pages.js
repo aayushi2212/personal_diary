@@ -119,7 +119,7 @@ router.post('/', async (req, res) => {
           diary.id,
           nextNum,
           entryDate,
-          heading || `Day ${nextNum}`,
+          heading || String(nextNum),
           content,
           fontFamily,
           inkColor,

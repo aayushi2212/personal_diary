@@ -75,7 +75,7 @@ router.post('/', async (req, res) => {
         : null;
     const initialHeading = req.body?.initialHeading
       ? String(req.body.initialHeading).slice(0, 2000)
-      : 'First Page';
+      : '1';
     const initialContent = req.body?.initialContent
       ? String(req.body.initialContent)
       : '';

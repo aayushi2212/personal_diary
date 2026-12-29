@@ -406,7 +406,7 @@ export default function App() {
 
     let encryptedDiaryKey: string | undefined;
     let encryptedDiaryKeyInvite: string | undefined;
-    let initialHeading = 'First Page';
+    let initialHeading = '1';
     let initialContent = '';
     let inviteSecret: string | null = null;
     let newDiaryCryptoKey: CryptoKey | null = null;
@@ -415,7 +415,7 @@ export default function App() {
       const rawDiaryKey = generateRawKey();
       encryptedDiaryKey = await wrapDiaryKeyForOwner(rawDiaryKey, masterKey);
       newDiaryCryptoKey = await importRawKey(rawDiaryKey);
-      initialHeading = await encryptString('First Page', newDiaryCryptoKey);
+      initialHeading = await encryptString('1', newDiaryCryptoKey);
       initialContent = await encryptString('', newDiaryCryptoKey);
 
       if (payload.diaryType === 'group') {
@@ -526,7 +526,8 @@ export default function App() {
     if (!activeDiary) return;
     await flushPendingSave();
     const diaryKey = await getOrCreateDiaryKey(activeDiary);
-    const defaultHeading = `Day ${pages.length + 1}`;
+    const nextPageNumber = pages.length + 1;
+    const defaultHeading = String(nextPageNumber);
     const res = await api.createPage(activeDiary.id, {
       heading: diaryKey
         ? await encryptString(defaultHeading, diaryKey)
