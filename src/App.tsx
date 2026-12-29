@@ -238,7 +238,12 @@ export default function App() {
       setDiaries((prev) =>
         prev.map((d) => (d.id === res.diary.id ? res.diary : d))
       );
-      const diaryKey = await getOrCreateDiaryKey(res.diary);
+      let diaryKey: CryptoKey | null = null;
+      try {
+        diaryKey = await getOrCreateDiaryKey(res.diary);
+      } catch {
+        diaryKey = null;
+      }
       const decryptedPages = await Promise.all(
         res.pages.map((p) => decryptPage(p, diaryKey))
       );

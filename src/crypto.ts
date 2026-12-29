@@ -137,18 +137,22 @@ export async function decryptString(
     return value;
   }
   if (!key) {
-    return '[Locked — sign in with your password to decrypt]';
+    return '[Locked — sign in with your password or enter the shared invite key]';
   }
-  const jsonText = value.slice(ENC_PREFIX.length);
-  const parsed = JSON.parse(jsonText) as { iv: string; ct: string };
-  const iv = base64ToBytes(parsed.iv);
-  const ct = base64ToBytes(parsed.ct);
-  const plainBuffer = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv },
-    key,
-    ct
-  );
-  return new TextDecoder().decode(plainBuffer);
+  try {
+    const jsonText = value.slice(ENC_PREFIX.length);
+    const parsed = JSON.parse(jsonText) as { iv: string; ct: string };
+    const iv = base64ToBytes(parsed.iv);
+    const ct = base64ToBytes(parsed.ct);
+    const plainBuffer = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv },
+      key,
+      ct
+    );
+    return new TextDecoder().decode(plainBuffer);
+  } catch {
+    return '[Encrypted with another key — join again using the full invite key with #secret]';
+  }
 }
 
 export async function createUserKeyBundle(password: string) {

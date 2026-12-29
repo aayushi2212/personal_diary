@@ -15,7 +15,7 @@ const router = express.Router({ mergeParams: true });
 
 router.use(requireAuth);
 
-async function fetchDiaryPages(diaryId, db = { all }) {
+async function fetchDiaryPages(diaryId, db = { all, run }) {
   const rows = await db.all(
     `SELECT p.*,
             cu.name AS created_by_name,
@@ -27,6 +27,28 @@ async function fetchDiaryPages(diaryId, db = { all }) {
      ORDER BY p.page_number ASC, p.created_at ASC`,
     [diaryId]
   );
+
+  // Self-heal any non-sequential page numbers (e.g. "Page 35 of 31")
+  let needsRenumber = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (Number(rows[i].page_number) !== i + 1) {
+      needsRenumber = true;
+      break;
+    }
+  }
+  if (needsRenumber && typeof db.run === 'function') {
+    for (let i = 0; i < rows.length; i += 1) {
+      const expected = i + 1;
+      if (Number(rows[i].page_number) !== expected) {
+        await db.run(`UPDATE pages SET page_number = ? WHERE id = ?`, [
+          expected,
+          rows[i].id,
+        ]);
+        rows[i].page_number = expected;
+      }
+    }
+  }
+
   return rows.map(formatPage);
 }
 
@@ -71,12 +93,21 @@ router.post('/', async (req, res) => {
     const now = new Date().toISOString();
 
     const createdPage = await transaction(async (tx) => {
-      const maxRow = await tx.get(
-        `SELECT COALESCE(MAX(page_number), 0) AS max_num
-         FROM pages WHERE diary_id = ? AND deleted_at IS NULL`,
+      const activeRows = await tx.all(
+        `SELECT id, page_number FROM pages
+         WHERE diary_id = ? AND deleted_at IS NULL
+         ORDER BY page_number ASC, created_at ASC`,
         [diary.id]
       );
-      const nextNum = Number(maxRow?.max_num || 0) + 1;
+      for (let i = 0; i < activeRows.length; i += 1) {
+        if (Number(activeRows[i].page_number) !== i + 1) {
+          await tx.run(`UPDATE pages SET page_number = ? WHERE id = ?`, [
+            i + 1,
+            activeRows[i].id,
+          ]);
+        }
+      }
+      const nextNum = activeRows.length + 1;
 
       await tx.run(
         `INSERT INTO pages (
